@@ -2,12 +2,15 @@ package eu.kanade.tachiyomi.extension.es.aedex
 
 import android.util.Base64
 import android.util.LruCache
+import androidx.preference.EditTextPreference
+import androidx.preference.PreferenceScreen
 import eu.kanade.tachiyomi.multisrc.catharsis.Catharsis
 import eu.kanade.tachiyomi.multisrc.catharsis.ChapterDto
 import eu.kanade.tachiyomi.multisrc.catharsis.MangaDto
 import eu.kanade.tachiyomi.multisrc.catharsis.READER_CHANGED
 import eu.kanade.tachiyomi.multisrc.catharsis.ReaderPassRequest
 import eu.kanade.tachiyomi.multisrc.catharsis.ReaderSigner
+import eu.kanade.tachiyomi.source.ConfigurableSource
 import keiyoushi.annotation.Source
 import keiyoushi.network.Fetch
 import keiyoushi.network.fetch
@@ -20,6 +23,7 @@ import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.asJsoup
 import keiyoushi.utils.attrOrNull
 import keiyoushi.utils.extractNextJs
+import keiyoushi.utils.getPreferencesLazy
 import keiyoushi.utils.getString
 import keiyoushi.utils.getStringOrNull
 import keiyoushi.utils.parseAs
@@ -37,9 +41,11 @@ import kotlinx.serialization.json.put
 import okhttp3.Cookie
 import okhttp3.FormBody
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody
+import okhttp3.Response
 import org.jsoup.nodes.Document
 import java.io.IOException
 import kotlin.time.Clock
@@ -47,7 +53,11 @@ import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Instant
 
 @Source
-abstract class Aedex : Catharsis() {
+abstract class Aedex :
+    Catharsis(),
+    ConfigurableSource {
+
+    private val preferences by getPreferencesLazy()
 
     override val apiUrl get() = "$baseUrl/api/backend"
 
@@ -62,6 +72,27 @@ abstract class Aedex : Catharsis() {
     override fun mangaKey(manga: MangaDto) = manga.slug
 
     override fun OkHttpClient.Builder.addReaderInterceptors(): OkHttpClient.Builder = addInterceptor(ImageInterceptor(::renewSession))
+        .addNetworkInterceptor(::sessionCookieInterceptor)
+
+    // Merges the user-provided NextAuth session cookie after BridgeInterceptor so CookieJar cookies (ax_rp) stay intact
+    private fun sessionCookieInterceptor(chain: Interceptor.Chain): Response {
+        val request = chain.request()
+        if (request.url.host != baseUrl.toHttpUrl().host) return chain.proceed(request)
+        val raw = preferences.getString(SESSION_COOKIE_PREF, "").orEmpty().trim()
+        if (raw.isEmpty()) return chain.proceed(request)
+        val value = raw.removePrefix("$SESSION_COOKIE_NAME=").trim()
+        if (value.isEmpty()) return chain.proceed(request)
+        val cookies = request.header("Cookie")
+            ?.split(';')
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() && !it.startsWith("$SESSION_COOKIE_NAME=") }
+            .orEmpty() + "$SESSION_COOKIE_NAME=$value"
+        return chain.proceed(
+            request.newBuilder()
+                .header("Cookie", cookies.joinToString("; "))
+                .build(),
+        )
+    }
 
     // The site's pages open by uuid only. The API still lists series by slug, which stays the stored key: the uuid goes in memo
     override fun getMangaUrl(manga: SManga) = "$baseUrl/$mangaPath/${manga.memo.getStringOrNull(MEMO_UUID) ?: manga.url}"
@@ -297,9 +328,34 @@ abstract class Aedex : Catharsis() {
         .fetch(Fetch.XHR.from(page.url))
         .build()
 
+    override fun setupPreferenceScreen(screen: PreferenceScreen) {
+        EditTextPreference(screen.context).apply {
+            key = SESSION_COOKIE_PREF
+            title = "Cookie de sesión"
+            dialogTitle = "Cookie de sesión ($SESSION_COOKIE_NAME)"
+            setDefaultValue("")
+            summary = if (preferences.getString(SESSION_COOKIE_PREF, "").isNullOrBlank()) {
+                "Sin configurar. Pega el valor de $SESSION_COOKIE_NAME de tu navegador."
+            } else {
+                "Configurada (toca para cambiar o borrar)"
+            }
+            setOnPreferenceChangeListener { _, newValue ->
+                val value = (newValue as? String).orEmpty().trim()
+                summary = if (value.isEmpty()) {
+                    "Sin configurar. Pega el valor de $SESSION_COOKIE_NAME de tu navegador."
+                } else {
+                    "Configurada (toca para cambiar o borrar)"
+                }
+                true
+            }
+        }.also(screen::addPreference)
+    }
+
     companion object {
         private const val MEMO_UUID = "uuid"
         private const val PASS_COOKIE = "ax_rp"
+        private const val SESSION_COOKIE_PREF = "session_cookie"
+        private const val SESSION_COOKIE_NAME = "__Secure-next-auth.session-token"
         private const val FNV_OFFSET = 0x811c9dc5.toInt()
         private const val FNV_PRIME = 0x01000193
         private const val XORSHIFT_FALLBACK_SEED = 0x9e3779b9.toInt()
