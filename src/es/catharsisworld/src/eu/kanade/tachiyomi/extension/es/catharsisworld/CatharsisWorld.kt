@@ -75,7 +75,6 @@ abstract class CatharsisWorld :
     override val apiHeaders get() = headersBuilder()
         .set("Accept", "application/json, text/plain, */*")
         .set("System", "catharsis")
-        .set("X-Catharsis-Web", "1")
         .set("X-FK-Sistema", "3")
         .build()
 
@@ -102,9 +101,32 @@ abstract class CatharsisWorld :
     }
 
     override fun OkHttpClient.Builder.addReaderInterceptors(): OkHttpClient.Builder = addInterceptor(::appUserAgentInterceptor)
+        .addInterceptor(::apiSigInterceptor)
         .addInterceptor(::pageInterceptor)
         // Page budget the site allows a guest reader
         .rateLimit(3, 7500.milliseconds) { it.encodedPath.startsWith("/lector/p/") }
+
+    // Signs API requests like the site's web client, otherwise the API returns a decoy response
+    private fun apiSigInterceptor(chain: Interceptor.Chain): Response {
+        val request = chain.request()
+        val url = request.url
+        if (url.host != baseUrl.toHttpUrl().host || !url.encodedPath.startsWith("/api/")) {
+            return chain.proceed(request)
+        }
+        val path = url.encodedPath
+            .removePrefix("/api/")
+            .trim('/')
+            .lowercase()
+        val time = Clock.System.now().epochSeconds
+        var hash = 0x811C9DC5.toInt()
+        for (char in "$time:$path:$API_SIG_SALT") {
+            hash = (hash xor char.code) * 16777619
+        }
+        val signed = request.newBuilder()
+            .header("X-Cw-Sig", "$time.${hash.toUInt().toString(36)}")
+            .build()
+        return chain.proceed(signed)
+    }
 
     override fun getChapterUrl(chapter: SChapter) = chapterPageUrl(chapter.url).toString()
 
@@ -460,6 +482,7 @@ abstract class CatharsisWorld :
         private const val QUALITY_DEFAULT = "hd"
         private const val OLD_HD_PREF = "hd_quality"
         private const val OLD_WEBVIEW_PREF = "webview_browser"
+        private const val API_SIG_SALT = "cw26:xmas"
         private const val READER_BUILD_PREF = "reader_build"
     }
 }
