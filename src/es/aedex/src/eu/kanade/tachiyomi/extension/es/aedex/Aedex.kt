@@ -53,6 +53,7 @@ abstract class Aedex : Catharsis() {
 
     override val apiHeaders get() = headersBuilder()
         .set("System", "aedex")
+        .set("X-Aedex-Web", "1")
         .set("X-FK-Sistema", "1")
         .build()
 

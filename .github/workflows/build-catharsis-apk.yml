@@ -1,13 +1,18 @@
-name: Build Catharsis World APK
+name: Build Extension APK
 
 on:
   workflow_dispatch:
+    inputs:
+      module:
+        description: Gradle module path (e.g. src/es/aedex)
+        required: true
+        default: src/es/aedex
 
 permissions: {}
 
 jobs:
   build:
-    name: Build & Lint Catharsis World
+    name: Build & Lint Extension
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -25,13 +30,17 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
 
-      - name: Build and lint Catharsis World
-        run: ./gradlew :src:es:catharsisworld:assembleRelease :src:es:catharsisworld:lintRelease
+      - name: Build and lint
+        env:
+          MODULE: ${{ inputs.module }}
+        run: |
+          GRADLE_MODULE=":${MODULE//\//:}"
+          ./gradlew "${GRADLE_MODULE}:assembleRelease" "${GRADLE_MODULE}:lintRelease"
 
       - name: Upload APK
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: catharsisworld-apk
-          path: src/es/catharsisworld/build/outputs/apk/release/*.apk
+          name: extension-apk
+          path: ${{ inputs.module }}/build/outputs/apk/release/*.apk
           if-no-files-found: error
           retention-days: 7
