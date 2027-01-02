@@ -142,9 +142,9 @@ abstract class Aedex :
     // The series page, as the site renders it, with its slug and its unpacked chapters where the theme reads them
     override suspend fun seriesDetails(key: String): JsonElement {
         val series = client.get("$baseUrl/$mangaPath/$key", Fetch.DOCUMENT).asJsoup()
-            .extractNextJs<SeriesPageDto> { it is JsonObject && (it["info"] as? JsonObject)?.getStringOrNull("slug") == key && it["packedChapters"] is JsonPrimitive }
+            .extractNextJs<SeriesPageDto> { it is JsonObject && (it["info"] as? JsonObject)?.getStringOrNull("slug") == key && it["chapterPayload"] is JsonPrimitive }
             ?: throw Exception("No se encontraron los capítulos de la serie; actualiza la extensión")
-        val chapters = unpackChapters(series.packedChapters, "${series.info.getString("id")}~$key")
+        val chapters = unpackChapters(series.chapterPayload, "ax27:${series.info.getString("id")}#$key")
         return JsonObject(series.info + mapOf("slug" to series.info.getValue("friendly_slug"), "capitulos" to chapters))
     }
 
@@ -202,7 +202,10 @@ abstract class Aedex :
     // 409: the site rotated its reader keys, the chapter page has the new ones
     private suspend fun redeemReaderPass(capToken: String, sitekey: String, fetch: Fetch): Cookie? {
         val signer = signer ?: throw IOException(READER_CHANGED)
-        val passHeaders = headersBuilder().set(signer.buildName, signer.buildId).build()
+        val passHeaders = headersBuilder()
+            .set("X-Aedex-Web", "1")
+            .set(signer.buildName, signer.buildId)
+            .build()
         client.post(
             "$baseUrl/lector/pase",
             passHeaders,
@@ -233,6 +236,7 @@ abstract class Aedex :
             val time = Clock.System.now().toEpochMilliseconds()
             val (proofName, proof) = readerSigner.proof("c", "$slug/$number", time)
             val readerHeaders = headersBuilder()
+                .set("X-Aedex-Web", "1")
                 .set("X-Catharsis-Ws-Pub", freeReader.publicKey)
                 .set(readerSigner.buildName, readerSigner.buildId)
                 .set(proofName, proof)

@@ -89,5 +89,5 @@ class CapRedeemResponse(
 @Serializable
 class SeriesPageDto(
     val info: JsonObject,
-    val packedChapters: String,
+    val chapterPayload: String,
 )

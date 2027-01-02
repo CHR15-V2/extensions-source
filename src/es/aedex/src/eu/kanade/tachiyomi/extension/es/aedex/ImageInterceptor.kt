@@ -90,6 +90,7 @@ class ImageInterceptor(
         val response = chain.proceed(
             request.newBuilder()
                 .url(request.url.newBuilder().fragment(null).build())
+                .header("X-Aedex-Web", "1")
                 .header(signer.buildName, signer.buildId)
                 .header(proofName, proof)
                 .header(signer.liveName, liveToken)
@@ -114,6 +115,7 @@ class ImageInterceptor(
                 request.newBuilder()
                     .url(request.url.newBuilder().encodedPath("/lector/${signer.livePath}/").query(null).fragment(null).build())
                     .post(LiveRequest(keys.liveKey).toJsonRequestBody())
+                    .header("X-Aedex-Web", "1")
                     .header(signer.buildName, signer.buildId)
                     .header(proofName, proof)
                     .build(),

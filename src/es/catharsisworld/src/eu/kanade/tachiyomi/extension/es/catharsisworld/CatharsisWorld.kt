@@ -101,16 +101,17 @@ abstract class CatharsisWorld :
     }
 
     override fun OkHttpClient.Builder.addReaderInterceptors(): OkHttpClient.Builder = addInterceptor(::appUserAgentInterceptor)
-        .addInterceptor(::apiSigInterceptor)
         .addInterceptor(::pageInterceptor)
+        .addInterceptor(::apiSigInterceptor)
         // Page budget the site allows a guest reader
         .rateLimit(3, 7500.milliseconds) { it.encodedPath.startsWith("/lector/p/") }
 
-    // Signs API requests with X-Cw-K using the rotating seed from #cw-reader-vault[data-cw-cat]
+    // Signs API and reader requests with X-Cw-K using the rotating seed from #cw-reader-vault[data-cw-cat]
     private fun apiSigInterceptor(chain: Interceptor.Chain): Response {
         val request = chain.request()
         val url = request.url
-        if (url.host != baseUrl.toHttpUrl().host || !url.encodedPath.startsWith("/api/")) {
+        val isSignedPath = url.encodedPath.startsWith("/api/") || url.encodedPath.startsWith("/lector/")
+        if (url.host != baseUrl.toHttpUrl().host || !isSignedPath) {
             return chain.proceed(request)
         }
         val (bucket, secret) = catSeed(chain)
