@@ -1,8 +1,12 @@
 package eu.kanade.tachiyomi.extension.es.aedex
 
+import android.content.ClipboardManager
+import android.content.Context
 import android.util.Base64
 import android.util.LruCache
+import android.widget.Toast
 import androidx.preference.EditTextPreference
+import androidx.preference.Preference
 import androidx.preference.PreferenceScreen
 import eu.kanade.tachiyomi.multisrc.catharsis.Catharsis
 import eu.kanade.tachiyomi.multisrc.catharsis.ChapterDto
@@ -329,23 +333,59 @@ abstract class Aedex :
         .build()
 
     override fun setupPreferenceScreen(screen: PreferenceScreen) {
-        EditTextPreference(screen.context).apply {
+        val context = screen.context
+        fun summaryFor(value: String?) = if (value.isNullOrBlank()) {
+            "Sin configurar. Pega el valor de $SESSION_COOKIE_NAME de tu navegador."
+        } else {
+            "Configurada (toca para cambiar o borrar)"
+        }
+
+        val cookiePref = EditTextPreference(context).apply {
             key = SESSION_COOKIE_PREF
             title = "Cookie de sesión"
             dialogTitle = "Cookie de sesión ($SESSION_COOKIE_NAME)"
             setDefaultValue("")
-            summary = if (preferences.getString(SESSION_COOKIE_PREF, "").isNullOrBlank()) {
-                "Sin configurar. Pega el valor de $SESSION_COOKIE_NAME de tu navegador."
-            } else {
-                "Configurada (toca para cambiar o borrar)"
-            }
+            summary = summaryFor(preferences.getString(SESSION_COOKIE_PREF, ""))
             setOnPreferenceChangeListener { _, newValue ->
                 val value = (newValue as? String).orEmpty().trim()
-                summary = if (value.isEmpty()) {
-                    "Sin configurar. Pega el valor de $SESSION_COOKIE_NAME de tu navegador."
+                summary = summaryFor(value)
+                true
+            }
+        }.also(screen::addPreference)
+
+        Preference(context).apply {
+            title = "Pegar cookie del portapapeles"
+            summary = "Reemplaza la cookie anterior con el contenido del portapapeles"
+            setOnPreferenceClickListener {
+                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                val raw = clipboard.primaryClip
+                    ?.takeIf { it.itemCount > 0 }
+                    ?.getItemAt(0)
+                    ?.coerceToText(context)
+                    ?.toString()
+                    .orEmpty()
+                    .trim()
+                val value = raw.removePrefix("$SESSION_COOKIE_NAME=").trim()
+                if (value.isEmpty()) {
+                    Toast.makeText(context, "El portapapeles está vacío", Toast.LENGTH_SHORT).show()
                 } else {
-                    "Configurada (toca para cambiar o borrar)"
+                    preferences.edit().putString(SESSION_COOKIE_PREF, value).apply()
+                    cookiePref.text = value
+                    cookiePref.summary = summaryFor(value)
+                    Toast.makeText(context, "Cookie de sesión pegada", Toast.LENGTH_SHORT).show()
                 }
+                true
+            }
+        }.also(screen::addPreference)
+
+        Preference(context).apply {
+            title = "Borrar cookie de sesión"
+            summary = "Elimina el token/cookie anterior guardado"
+            setOnPreferenceClickListener {
+                preferences.edit().remove(SESSION_COOKIE_PREF).apply()
+                cookiePref.text = ""
+                cookiePref.summary = summaryFor("")
+                Toast.makeText(context, "Cookie de sesión borrada", Toast.LENGTH_SHORT).show()
                 true
             }
         }.also(screen::addPreference)

@@ -106,26 +106,49 @@ abstract class CatharsisWorld :
         // Page budget the site allows a guest reader
         .rateLimit(3, 7500.milliseconds) { it.encodedPath.startsWith("/lector/p/") }
 
-    // Signs API requests like the site's web client, otherwise the API returns a decoy response
+    // Signs API requests with X-Cw-K using the rotating seed from #cw-reader-vault[data-cw-cat]
     private fun apiSigInterceptor(chain: Interceptor.Chain): Response {
         val request = chain.request()
         val url = request.url
         if (url.host != baseUrl.toHttpUrl().host || !url.encodedPath.startsWith("/api/")) {
             return chain.proceed(request)
         }
+        val (bucket, secret) = catSeed(chain)
         val path = url.encodedPath
             .removePrefix("/api/")
             .trim('/')
             .lowercase()
         val time = Clock.System.now().epochSeconds
         var hash = 0x811C9DC5.toInt()
-        for (char in "$time:$path:$API_SIG_SALT") {
+        for (char in "$time:$path:$secret") {
             hash = (hash xor char.code) * 16777619
         }
         val signed = request.newBuilder()
-            .header("X-Cw-Sig", "$time.${hash.toUInt().toString(36)}")
+            .header("X-Cw-K", "$bucket.$time.${hash.toUInt().toString(36)}")
             .build()
         return chain.proceed(signed)
+    }
+
+    private fun catSeed(chain: Interceptor.Chain): Pair<String, String> {
+        val currentBucket = (Clock.System.now().epochSeconds / 3600).toString()
+        cachedCatSeed?.takeIf { it.first == currentBucket }?.let { return it }
+        synchronized(catSeedLock) {
+            cachedCatSeed?.takeIf { it.first == currentBucket }?.let { return it }
+            val pageRequest = Request.Builder()
+                .url(baseUrl)
+                .headers(headersBuilder().build())
+                .header("User-Agent", appUserAgent)
+                .fetch(Fetch.DOCUMENT)
+                .build()
+            val document = chain.proceed(pageRequest).use { response ->
+                response.ensureSiteSuccess().asJsoup()
+            }
+            val raw = document.getElementById("cw-reader-vault")?.attr("data-cw-cat")?.trim()
+                ?: throw IOException(READER_CHANGED)
+            val dot = raw.indexOf('.')
+            if (dot <= 0 || dot >= raw.lastIndex) throw IOException(READER_CHANGED)
+            return (raw.substring(0, dot) to raw.substring(dot + 1)).also { cachedCatSeed = it }
+        }
     }
 
     override fun getChapterUrl(chapter: SChapter) = chapterPageUrl(chapter.url).toString()
@@ -325,6 +348,11 @@ abstract class CatharsisWorld :
 
     private class FailedOpen(val chapterUrl: String, val failedAt: Instant, val error: Exception)
 
+    private val catSeedLock = Any()
+
+    @Volatile
+    private var cachedCatSeed: Pair<String, String>? = null
+
     private val sessionMutex = Mutex()
     private val chapterSessions = LruCache<String, ChapterSession>(10)
     private var failedOpen: FailedOpen? = null
@@ -482,7 +510,6 @@ abstract class CatharsisWorld :
         private const val QUALITY_DEFAULT = "hd"
         private const val OLD_HD_PREF = "hd_quality"
         private const val OLD_WEBVIEW_PREF = "webview_browser"
-        private const val API_SIG_SALT = "cw26:xmas"
         private const val READER_BUILD_PREF = "reader_build"
     }
 }
